@@ -1,59 +1,117 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Visor Financeiro 📊
+
+**Visor Financeiro** é um sistema completo e intuitivo para gestão de finanças pessoais, desenvolvido com [Laravel 12](https://laravel.com), [Tailwind CSS](https://tailwindcss.com) e [Alpine.js](https://alpinejs.dev/).
+
+Seu objetivo principal é fornecer um painel abrangente para acompanhar despesas, receitas, cartões de crédito, orçamentos e rendimentos de investimentos, permitindo um controle interativo e eficiente da sua vida financeira.
+
+---
+
+## 🚀 Principais Funcionalidades
+
+- **Dashboard Resumo:** Visão geral da sua saúde financeira com saldos de contas, faturas em aberto, resumo de orçamentos e balanço do mês.
+- **Gestão de Contas:** Controle de múltiplas contas bancárias ou carteiras de dinheiro, com saldo e histórico de movimentações.
+- **Transações e Parcelamentos:** Registro simplificado de receitas e despesas. Suporte robusto a despesas parceladas, com gerenciamento facilitado de todo o grupo de parcelas.
+- **Cartões de Crédito:** Cadastro de cartões, controle detalhado de faturas, abatimento de pagamentos manuais e ajuste flexível de datas de fechamento/vencimento.
+- **Categorização:** Organização de suas transações através de categorias personalizáveis para relatórios mais apurados.
+- **Controle de Orçamentos (Budgets):** Definição de limites e metas de gastos mensais por categoria. Conta com a facilidade de replicar e copiar orçamentos de semanas ou meses anteriores.
+- **Investimentos e Rendimentos:** Acompanhamento de portfólio de investimentos com histórico de aportes/retiradas e atualização centralizada de rendimentos.
+
+---
+
+## 🛠️ Stack de Tecnologias
+
+- **Backend:** PHP 8.2+, Laravel 12
+- **Frontend:** Blade, Tailwind CSS 3, Alpine.js, Vite
+- **Banco de Dados:** Compatível com MySQL / PostgreSQL / SQLite (via Eloquent ORM)
+- **Autenticação:** Laravel Breeze / Middleware nativo do Laravel
+- **Testes:** PHPUnit / PestPHP
+
+---
+
+## ⚙️ Pré-requisitos
+
+Certifique-se de ter as seguintes ferramentas instaladas no seu ambiente de desenvolvimento:
+
+- [PHP >= 8.2](https://www.php.net/)
+- [Composer](https://getcomposer.org/)
+- [Node.js e NPM](https://nodejs.org/)
+- Servidor web e banco de dados à sua escolha (Laravel Herd, Laravel Sail, DBngin, XAMPP, etc.)
+
+---
+
+## 📦 Instalação e Configuração
+
+Siga os passos abaixo para rodar o projeto localmente:
+
+1. **Clone o repositório:**
+   ```bash
+   git clone https://github.com/guilhermepantoja789/visor_financeiro.git
+   ```
+
+2. **Instale as dependências do PHP:**
+   ```bash
+   composer install
+   ```
+
+3. **Copie o arquivo de variáveis de ambiente e configure-o:**
+   ```bash
+   cp .env.example .env
+   ```
+   > **Importante:** Abra o arquivo `.env` e ajuste as configurações do seu banco de dados (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`).
+
+4. **Gere a chave da aplicação:**
+   ```bash
+   php artisan key:generate
+   ```
+
+5. **Execute as migrações (e os seeders, se existirem dados iniciais):**
+   ```bash
+   php artisan migrate
+   ```
+
+6. **Instale as dependências do Node e processe os assets do Tailwind/Vite:**
+   ```bash
+   npm install
+   npm run build
+   # Para ambiente de desenvolvimento persistente, utilize: npm run dev
+   ```
+
+7. **Inicie o servidor local:**
+   ```bash
+   php artisan serve
+   ```
+   A aplicação estará disponível em `http://localhost:8000`.
+
+---
+
+## 🧪 Rodando os Testes
+
+Este projeto conta com uma suíte de testes automatizados para garantir a persistência das regras de negócio. Para executá-los, utilize o comando:
+
+```bash
+php artisan test
+```
+
+---
+
+## 🤝 Contribuição
+
+Contribuições são sempre muito bem-vindas! Se você deseja ajudar a aperfeiçoar o Visor Financeiro:
+
+1. Faça um *Fork* do projeto
+2. Crie uma nova branch para a sua funcionalidade (`git checkout -b feature/MinhaFuncionalidade`)
+3. Commit suas alterações (`git commit -m 'feat: Add MinhaFuncionalidade'`)
+4. Envie o código para o repositório remoto (`git push origin feature/MinhaFuncionalidade`)
+5. Abra um *Pull Request* detalhando o que foi feito.
+
+---
+
+## 📄 Licença
+
+Este software é open-source e licenciado sob a [MIT License](https://opensource.org/licenses/MIT).
+
+<br>
 
 <p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
+  Desenvolvido com 💙 para facilitar a sua gestão e liberdade financeira.
 </p>
-
-## About Laravel
-
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
-
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-## Laravel Sponsors
-
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
-
-### Premium Partners
-
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
-
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
