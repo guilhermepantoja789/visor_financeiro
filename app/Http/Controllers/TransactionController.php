@@ -1,0 +1,359 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\TransactionType;
+use App\Models\Category;
+use App\Models\Transaction;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Redirect;
+use Illuminate\Support\Str;
+use Illuminate\View\View;
+
+class TransactionController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $transactions = $request->user()
+            ->transactions()
+            ->with(['account', 'category', 'creditCardInvoice.creditCard'])
+            ->when($request->type, fn ($q, $type) => $q->where('type', $type))
+            ->when($request->category_id, fn ($q, $id) => $q->where('category_id', $id))
+            ->when($request->account_id, fn ($q, $id) => $q->where('account_id', $id))
+            ->when($request->date_from, fn ($q, $date) => $q->where('date', '>=', $date))
+            ->when($request->date_to, fn ($q, $date) => $q->where('date', '<=', $date))
+            ->when($request->search, fn ($q, $s) => $q->where('description', 'like', "%{$s}%"))
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $accounts = $request->user()->accounts()->active()->orderBy('name')->get();
+        $categories = $request->user()->categories()->active()->orderBy('name')->get();
+
+        return view('transactions.index', [
+            'transactions' => $transactions,
+            'types' => TransactionType::cases(),
+            'accounts' => $accounts,
+            'categories' => $categories,
+        ]);
+    }
+
+    public function create(Request $request): View
+    {
+        $accounts = $request->user()->accounts()->active()->orderBy('name')->get();
+        $categories = $request->user()->categories()->active()->orderBy('name')->get();
+        $creditCards = $request->user()->creditCards()->active()->orderBy('name')->get();
+
+        return view('transactions.create', [
+            'types' => TransactionType::cases(),
+            'accounts' => $accounts,
+            'categories' => $categories,
+            'creditCards' => $creditCards,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'type' => ['required', 'string'],
+            'description' => ['required', 'string', 'max:255'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'date' => ['required', 'date'],
+            'credit_card_id' => ['nullable', 'exists:credit_cards,id'],
+            'category_id' => [
+                'nullable',
+                'exists:categories,id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($value) {
+                        $category = Category::find($value);
+                        if ($category && $category->type->value !== $request->input('type')) {
+                            $fail('A categoria selecionada não pertence ao tipo da transação (' . ($request->input('type') === 'income' ? 'Receita' : 'Despesa') . ').');
+                        }
+                    }
+                },
+            ],
+            'is_recurring' => ['boolean'],
+            'installment_total' => ['nullable', 'integer', 'min:2', 'max:48'],
+            'notes' => ['nullable', 'string'],
+            'tags' => ['nullable', 'string'],
+        ]);
+
+        $validated['is_recurring'] = $request->boolean('is_recurring');
+        $validated['tags'] = $validated['tags']
+            ? array_map('trim', explode(',', $validated['tags']))
+            : null;
+
+        // Handle credit card → create/find invoice
+        if ($request->filled('credit_card_id')) {
+            $creditCard = $request->user()->creditCards()->findOrFail($validated['credit_card_id']);
+            $invoice = $this->resolveInvoice($creditCard, $validated['date']);
+            $validated['credit_card_invoice_id'] = $invoice->id;
+            $validated['account_id'] = null;
+        }
+
+        unset($validated['credit_card_id']);
+
+        // Handle installments
+        if (!empty($validated['installment_total']) && $validated['installment_total'] > 1) {
+            $this->createInstallments($request->user(), $validated);
+        } else {
+            $request->user()->transactions()->create($validated);
+        }
+
+        return Redirect::route('transactions.index')->with('success', 'Transação registrada com sucesso!');
+    }
+
+    public function edit(Request $request, Transaction $transaction): View
+    {
+        $this->authorize('update', $transaction);
+
+        $accounts = $request->user()->accounts()->active()->orderBy('name')->get();
+        $categories = $request->user()->categories()->active()->orderBy('name')->get();
+        $creditCards = $request->user()->creditCards()->active()->orderBy('name')->get();
+
+        $transaction->load('creditCardInvoice.creditCard');
+
+        return view('transactions.edit', [
+            'transaction' => $transaction,
+            'types' => TransactionType::cases(),
+            'accounts' => $accounts,
+            'categories' => $categories,
+            'creditCards' => $creditCards,
+        ]);
+    }
+
+    public function update(Request $request, Transaction $transaction): RedirectResponse
+    {
+        $this->authorize('update', $transaction);
+
+        $validated = $request->validate([
+            'type' => ['required', 'string'],
+            'description' => ['required', 'string', 'max:255'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'date' => ['required', 'date'],
+            'account_id' => ['nullable', 'exists:accounts,id'],
+            'credit_card_id' => ['nullable', 'exists:credit_cards,id'],
+            'category_id' => [
+                'nullable',
+                'exists:categories,id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($value) {
+                        $category = Category::find($value);
+                        if ($category && $category->type->value !== $request->input('type')) {
+                            $fail('A categoria selecionada não pertence ao tipo da transação (' . ($request->input('type') === 'income' ? 'Receita' : 'Despesa') . ').');
+                        }
+                    }
+                },
+            ],
+            'is_recurring' => ['boolean'],
+            'recurring_frequency' => ['nullable', 'string'],
+            'notes' => ['nullable', 'string'],
+            'tags' => ['nullable', 'string'],
+        ]);
+
+        $validated['is_recurring'] = $request->boolean('is_recurring');
+        $validated['tags'] = $validated['tags']
+            ? array_map('trim', explode(',', $validated['tags']))
+            : null;
+
+        if ($request->filled('credit_card_id')) {
+            // User explicitly requested to move to a credit card
+            $creditCard = $request->user()->creditCards()->findOrFail($validated['credit_card_id']);
+            $invoice = $this->resolveInvoice($creditCard, $validated['date']);
+            $validated['credit_card_invoice_id'] = $invoice->id;
+            $validated['account_id'] = null;
+        } elseif ($transaction->credit_card_invoice_id) {
+            // Transaction is ALREADY on a credit card, but date might have changed
+            // We must re-resolve the invoice for the new date
+            $creditCard = $transaction->creditCardInvoice->creditCard;
+            $invoice = $this->resolveInvoice($creditCard, $validated['date']);
+            $validated['credit_card_invoice_id'] = $invoice->id;
+        } else {
+            // Explicitly not a credit card transaction
+            $validated['credit_card_invoice_id'] = null;
+        }
+
+        unset($validated['credit_card_id']);
+
+        $transaction->update($validated);
+
+        return Redirect::route('transactions.index')->with('success', 'Transação atualizada com sucesso!');
+    }
+
+    public function destroy(Request $request, Transaction $transaction): RedirectResponse
+    {
+        $this->authorize('delete', $transaction);
+
+        // If group delete requested and transaction is an installment
+        if ($request->boolean('delete_group') && $transaction->installment_group_id) {
+            $deleted = $request->user()->transactions()
+                ->where('installment_group_id', $transaction->installment_group_id)
+                ->delete();
+
+            return Redirect::route('transactions.index')
+                ->with('success', "{$deleted} parcela(s) excluída(s)!");
+        }
+
+        $transaction->delete();
+
+        return Redirect::route('transactions.index')->with('success', 'Transação excluída com sucesso!');
+    }
+
+    // ── Installment Group Actions ─────────────────────────────
+
+    /**
+     * Show all installments in a group.
+     */
+    public function showGroup(Request $request, string $groupId): View
+    {
+        $transactions = $request->user()->transactions()
+            ->where('installment_group_id', $groupId)
+            ->with(['account', 'category', 'creditCardInvoice.creditCard'])
+            ->orderBy('installment_number')
+            ->get();
+
+        abort_if($transactions->isEmpty(), 404);
+
+        $totalAmount = $transactions->sum('amount');
+        $first = $transactions->first();
+
+        return view('transactions.installment-group', compact('transactions', 'totalAmount', 'first', 'groupId'));
+    }
+
+    /**
+     * Batch edit shared fields across all installments in a group.
+     */
+    public function updateGroup(Request $request, string $groupId): RedirectResponse
+    {
+        $validated = $request->validate([
+            'description' => ['required', 'string', 'max:255'],
+            'category_id' => ['nullable', 'exists:categories,id'],
+            'notes' => ['nullable', 'string'],
+            'tags' => ['nullable', 'string'],
+        ]);
+
+        $validated['tags'] = $validated['tags']
+            ? array_map('trim', explode(',', $validated['tags']))
+            : null;
+
+        $updated = 0;
+        $transactions = $request->user()->transactions()
+            ->where('installment_group_id', $groupId)
+            ->get();
+
+        foreach ($transactions as $transaction) {
+            $transaction->update([
+                'description' => $validated['description'],
+                'category_id' => $validated['category_id'],
+                'notes' => $validated['notes'],
+                'tags' => $validated['tags'],
+            ]);
+            $updated++;
+        }
+
+        return redirect()->route('transactions.installments.show', $groupId)
+            ->with('success', "{$updated} parcela(s) atualizada(s)!");
+    }
+
+    /**
+     * Delete all installments in a group.
+     */
+    public function destroyGroup(Request $request, string $groupId): RedirectResponse
+    {
+        $deleted = $request->user()->transactions()
+            ->where('installment_group_id', $groupId)
+            ->delete();
+
+        return Redirect::route('transactions.index')
+            ->with('success', "{$deleted} parcela(s) excluída(s)!");
+    }
+
+    // ── Helpers ────────────────────────────────────────────────
+
+    /**
+     * Resolve (or create) the invoice for a credit card + transaction date.
+     */
+    private function resolveInvoice($creditCard, string $date)
+    {
+        $transactionDate = \Carbon\Carbon::parse($date);
+        
+        // Find out the closing date for the CURRENT month of the transaction
+        $closingDayThisMonth = min($creditCard->closing_day, $transactionDate->daysInMonth);
+        $closingDateThisMonth = $transactionDate->copy()->day($closingDayThisMonth)->endOfDay();
+
+        // If transaction is strictly AFTER the closing time this month, it falls into the NEXT month's invoice
+        if ($transactionDate->gt($closingDateThisMonth)) {
+            $referenceDate = $transactionDate->copy()->startOfMonth()->addMonth();
+        } else {
+            $referenceDate = $transactionDate->copy()->startOfMonth();
+        }
+
+        $referenceDateStr = $referenceDate->toDateString();
+        $invoice = $creditCard->invoices()->whereDate('reference_date', $referenceDateStr)->first();
+
+        if (!$invoice) {
+            $safeClosingDay = min($creditCard->closing_day, $referenceDate->daysInMonth);
+            $safeDueDay = min($creditCard->due_day, $referenceDate->daysInMonth);
+
+            // Due date might roll over to the NEXT month if due_day < closing_day 
+            // e.g. closes on 20th, due on 5th (of next month)
+            $dueDate = $referenceDate->copy()->day($safeDueDay);
+            if ($creditCard->due_day <= $creditCard->closing_day) {
+                $dueDate->addMonth();
+            }
+
+            $invoice = $creditCard->invoices()->create([
+                'reference_date' => $referenceDateStr,
+                'closing_date' => $referenceDate->copy()->day($safeClosingDay)->toDateString(),
+                'due_date' => $dueDate->toDateString(),
+                'total_amount' => 0,
+                'paid_amount' => 0,
+                'status' => 'open',
+            ]);
+        }
+
+        return $invoice;
+    }
+
+    /**
+     * Create multiple installments for a single purchase.
+     */
+    private function createInstallments($user, array $data): void
+    {
+        $total = $data['installment_total'];
+        $installmentAmount = round($data['amount'] / $total, 2);
+        $groupId = Str::uuid()->toString();
+        $baseDate = \Carbon\Carbon::parse($data['date']);
+
+        $creditCard = null;
+        if (!empty($data['credit_card_invoice_id'])) {
+            $initialInvoice = \App\Models\CreditCardInvoice::find($data['credit_card_invoice_id']);
+            if ($initialInvoice) {
+                $creditCard = $initialInvoice->creditCard;
+            }
+        }
+
+        for ($i = 1; $i <= $total; $i++) {
+            $installmentData = $data;
+            $installmentData['amount'] = $installmentAmount;
+            $installmentData['installment_number'] = $i;
+            $installmentData['installment_total'] = $total;
+            $installmentData['installment_group_id'] = $groupId;
+            
+            // Calc exact date for this installment
+            $installmentDate = $baseDate->copy()->addMonthsNoOverflow($i - 1);
+            $installmentData['date'] = $installmentDate->toDateString();
+
+            // Resolve invoice for each installment date if credit card
+            if ($creditCard) {
+                $invoice = $this->resolveInvoice($creditCard, $installmentDate->toDateString());
+                $installmentData['credit_card_invoice_id'] = $invoice->id;
+            }
+
+            unset($installmentData['installment_total_input']);
+            $user->transactions()->create($installmentData);
+        }
+    }
+}
