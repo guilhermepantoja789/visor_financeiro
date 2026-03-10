@@ -51,8 +51,9 @@
             <!-- Valor Investido -->
             <div>
                 <x-input-label for="invested_amount" value="Valor Inicial (R$)" class="dark:text-gray-300" />
-                <x-text-input id="invested_amount" name="invested_amount" type="number" step="0.01" class="mt-1 block w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                              :value="old('invested_amount', $investment?->invested_amount ?? '0.00')" {{ $isEdit ? 'readonly' : 'required' }} />
+                <input id="invested_amount" name="invested_amount" type="number" step="0.01"
+                       class="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
+                       value="{{ old('invested_amount', $investment?->invested_amount) }}" placeholder="Ex: 1000.00" {{ $isEdit ? 'readonly' : 'required' }} />
                 @if($isEdit)
                     <p class="text-xs text-gray-500 mt-1">Acrescente aportes pela aba do investimento.</p>
                 @endif
@@ -85,7 +86,15 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <!-- Data de Aplicação -->
+            <div>
+                <x-input-label for="start_date" value="Data de Aplicação" class="dark:text-gray-300" />
+                <x-text-input id="start_date_main" name="start_date" type="date" class="mt-1 block w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              :value="old('start_date', $investment?->start_date?->format('Y-m-d'))" required />
+                <x-input-error :messages="$errors->get('start_date')" class="mt-2" />
+            </div>
+
             <!-- Taxa de rentabilidade anual -->
             <div>
                 <x-input-label for="annual_yield_rate" value="Rentabilidade Anual (%)" class="dark:text-gray-300" />
@@ -104,11 +113,11 @@
         </div>
 
         <!-- Rendimento Automático -->
-        <div class="border border-indigo-200 dark:border-indigo-700 rounded-lg p-4 bg-indigo-50/50 dark:bg-indigo-900/20">
+        <div id="auto-yield-section" class="border border-indigo-200 dark:border-indigo-700 rounded-lg p-4 bg-indigo-50/50 dark:bg-indigo-900/20">
             <h4 class="text-sm font-semibold text-indigo-700 dark:text-indigo-300 mb-3">📈 Rendimento Automático</h4>
             <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Configure para calcular rendimentos diários automaticamente (ideal para CDB, LCI, LCA, Tesouro).</p>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <!-- Índice -->
                 <div>
                     <x-input-label for="yield_index" value="Índice" class="dark:text-gray-300" />
@@ -131,14 +140,20 @@
                     <p class="text-xs text-gray-400 mt-1">Ex: 110 = 110% do CDI</p>
                     <x-input-error :messages="$errors->get('yield_rate')" class="mt-2" />
                 </div>
+            </div>
+        </div>
 
-                <!-- Data início -->
-                <div>
-                    <x-input-label for="start_date" value="Data de Aplicação" class="dark:text-gray-300" />
-                    <x-text-input id="start_date" name="start_date" type="date" class="mt-1 block w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                                  :value="old('start_date', $investment?->start_date?->format('Y-m-d'))" />
-                    <x-input-error :messages="$errors->get('start_date')" class="mt-2" />
-                </div>
+        <!-- Tesouro Selic: Snapshot Day -->
+        <div id="snapshot-section" class="border border-amber-200 dark:border-amber-700 rounded-lg p-4 bg-amber-50/50 dark:bg-amber-900/20" style="display: none;">
+            <h4 class="text-sm font-semibold text-amber-700 dark:text-amber-300 mb-3">📊 Import de Planilha Mensal</h4>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">O Tesouro Selic não calcula rendimento automaticamente. Faça upload da planilha de extrato mensal na página do investimento.</p>
+
+            <div>
+                <x-input-label for="snapshot_day" value="Dia do lembrete mensal" class="dark:text-gray-300" />
+                <x-text-input id="snapshot_day" name="snapshot_day" type="number" min="1" max="28" class="mt-1 block w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              :value="old('snapshot_day', $investment?->snapshot_day ?? 5)" placeholder="Ex: 5" />
+                <p class="text-xs text-gray-400 mt-1">Dia do mês em que o sistema lembrará de importar a planilha</p>
+                <x-input-error :messages="$errors->get('snapshot_day')" class="mt-2" />
             </div>
         </div>
 
@@ -167,3 +182,20 @@
         </div>
     </div>
 </form>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const typeSelect = document.getElementById('type');
+    const autoYieldSection = document.getElementById('auto-yield-section');
+    const snapshotSection = document.getElementById('snapshot-section');
+
+    function toggleSections() {
+        const isTesouroSelic = typeSelect.value === 'tesouro_selic';
+        autoYieldSection.style.display = isTesouroSelic ? 'none' : 'block';
+        snapshotSection.style.display = isTesouroSelic ? 'block' : 'none';
+    }
+
+    typeSelect.addEventListener('change', toggleSections);
+    toggleSections(); // Run on page load
+});
+</script>

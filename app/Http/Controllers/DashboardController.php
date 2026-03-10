@@ -22,15 +22,33 @@ class DashboardController extends Controller
 
         $monthlyIncome = $user->transactions()
             ->where('type', TransactionType::INCOME)
+            ->notTransfer()
             ->whereBetween('date', [$startOfMonth, $endOfMonth])
             ->sum('amount');
 
         $monthlyExpense = $user->transactions()
             ->where('type', TransactionType::EXPENSE)
+            ->notTransfer()
             ->whereBetween('date', [$startOfMonth, $endOfMonth])
             ->sum('amount');
 
         $monthlyBalance = $monthlyIncome - $monthlyExpense;
+
+        // Previous month for trend comparison
+        $prevStart = $now->copy()->subMonth()->startOfMonth();
+        $prevEnd = $now->copy()->subMonth()->endOfMonth();
+
+        $prevMonthIncome = $user->transactions()
+            ->where('type', TransactionType::INCOME)
+            ->notTransfer()
+            ->whereBetween('date', [$prevStart, $prevEnd])
+            ->sum('amount');
+
+        $prevMonthExpense = $user->transactions()
+            ->where('type', TransactionType::EXPENSE)
+            ->notTransfer()
+            ->whereBetween('date', [$prevStart, $prevEnd])
+            ->sum('amount');
 
         // ── Faturas abertas ────────────────────────────────────────
 
@@ -55,6 +73,7 @@ class DashboardController extends Controller
 
         $expensesByCategory = $user->transactions()
             ->where('type', TransactionType::EXPENSE)
+            ->notTransfer()
             ->whereBetween('date', [$startOfMonth, $endOfMonth])
             ->whereNotNull('category_id')
             ->with('category')
@@ -114,33 +133,104 @@ class DashboardController extends Controller
 
             $chartIncome[] = (float) $user->transactions()
                 ->where('type', TransactionType::INCOME)
+                ->notTransfer()
                 ->whereBetween('date', [$start, $end])
                 ->sum('amount');
 
             $chartExpense[] = (float) $user->transactions()
                 ->where('type', TransactionType::EXPENSE)
+                ->notTransfer()
                 ->whereBetween('date', [$start, $end])
                 ->sum('amount');
         }
 
-        // ── Chart: Composição da carteira de investimentos ─────────
+        // ── Chart: Evolução do Saldo Diário (Mês Atual) ────────────
 
-        $investmentsByCategory = $user->investments()
-            ->active()
-            ->get()
-            ->groupBy(fn ($inv) => $inv->type->category())
-            ->map(fn ($group) => round($group->sum('current_amount'), 2))
-            ->sortByDesc(fn ($v) => $v);
+        $dailyBalances = [];
+        $runningBalance = $totalBalance;
+        
+        $transactionsThisMonth = $user->transactions()
+            ->notTransfer()
+            ->whereBetween('date', [$startOfMonth, $endOfMonth])
+            ->orderBy('date')
+            ->get();
+            
+        $dailyTransactions = $transactionsThisMonth->groupBy(fn($t) => $t->date->format('Y-m-d'));
+        
+        for ($i = 1; $i <= $endOfMonth->day; $i++) {
+            $dateStr = $endOfMonth->copy()->setDay($i)->format('Y-m-d');
+            $dailyBalances[$dateStr] = null;
+        }
 
-        $invChartLabels = $investmentsByCategory->keys()->values()->toArray();
-        $invChartValues = $investmentsByCategory->values()->toArray();
-        $invChartColors = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#06b6d4', '#a855f7', '#ec4899', '#64748b'];
+        $todayStr = $now->format('Y-m-d');
+
+        $tempBalance = $totalBalance;
+        for ($i = $now->day; $i >= 1; $i--) {
+            $dateStr = $now->copy()->setDay($i)->format('Y-m-d');
+            
+            if (isset($dailyTransactions[$dateStr])) {
+                foreach ($dailyTransactions[$dateStr] as $t) {
+                    if ($t->isIncome()) {
+                        $tempBalance -= $t->amount;
+                    } else {
+                        $tempBalance += $t->amount;
+                    }
+                }
+            }
+            $prevDateStr = $now->copy()->setDay($i)->subDay()->format('Y-m-d');
+            if (isset($dailyBalances[$prevDateStr])) {
+                $dailyBalances[$prevDateStr] = $tempBalance;
+            }
+        }
+
+        $tempBalance = $totalBalance;
+        for ($i = $now->day; $i <= $endOfMonth->day; $i++) {
+            $dateStr = $now->copy()->setDay($i)->format('Y-m-d');
+            
+            if ($i == $now->day) {
+                 $dailyBalances[$dateStr] = $tempBalance;
+                 continue;
+            }
+            
+            if (isset($dailyTransactions[$dateStr])) {
+                foreach ($dailyTransactions[$dateStr] as $t) {
+                    if ($t->isIncome()) {
+                        $tempBalance += $t->amount;
+                    } else {
+                        $tempBalance -= $t->amount;
+                    }
+                }
+            }
+            $dailyBalances[$dateStr] = $tempBalance;
+        }
+
+        $cashFlowLabels = array_keys($dailyBalances);
+        $cashFlowLabelsFormatted = array_map(fn($d) => \Carbon\Carbon::parse($d)->format('d'), $cashFlowLabels);
+        $cashFlowData = array_values($dailyBalances);
+        $todayIndex = array_search($now->format('Y-m-d'), $cashFlowLabels);
+
+        // ══════════════════════════════════════════════════════════════
+        // ── INVESTIMENTOS ─────────────────────────────────────────────
+        // ══════════════════════════════════════════════════════════════
+
+        $investments = $user->investments()->active()->get();
+
+        // ── Investment summary KPIs (compact card on dashboard) ──
+
+        $invTotalInvested = $investments->sum('invested_amount');
+        $invTotalCurrent = $investments->sum('current_amount');
+        $invTotalProfit = $invTotalCurrent - $invTotalInvested;
+        $invProfitPct = $invTotalInvested > 0
+            ? (($invTotalCurrent - $invTotalInvested) / $invTotalInvested) * 100
+            : 0;
 
         return view('dashboard', compact(
             'totalBalance',
             'monthlyIncome',
             'monthlyExpense',
             'monthlyBalance',
+            'prevMonthIncome',
+            'prevMonthExpense',
             'openInvoices',
             'totalOpenInvoices',
             'expensesByCategory',
@@ -150,9 +240,14 @@ class DashboardController extends Controller
             'chartLabels',
             'chartIncome',
             'chartExpense',
-            'invChartLabels',
-            'invChartValues',
-            'invChartColors',
+            'cashFlowLabelsFormatted',
+            'cashFlowData',
+            'todayIndex',
+            // Investment summary
+            'invTotalInvested',
+            'invTotalCurrent',
+            'invTotalProfit',
+            'invProfitPct',
         ));
     }
 }

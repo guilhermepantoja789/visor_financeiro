@@ -25,6 +25,7 @@ class Transaction extends Model
         'installment_number',
         'installment_total',
         'installment_group_id',
+        'transfer_group_id',
         'notes',
         'tags',
     ];
@@ -89,6 +90,16 @@ class Transaction extends Model
         return $query->where('is_recurring', true);
     }
 
+    public function scopeNotTransfer($query)
+    {
+        return $query->whereNull('transfer_group_id');
+    }
+
+    public function scopeIsTransfer($query)
+    {
+        return $query->whereNotNull('transfer_group_id');
+    }
+
     // ── Helpers ────────────────────────────────────────────────
 
     public function isIncome(): bool
@@ -109,6 +120,11 @@ class Transaction extends Model
     public function isInstallment(): bool
     {
         return $this->installment_total !== null && $this->installment_total > 1;
+    }
+
+    public function isTransfer(): bool
+    {
+        return $this->transfer_group_id !== null;
     }
 
     public function installmentLabel(): ?string
@@ -133,5 +149,19 @@ class Transaction extends Model
             ->where('id', '!=', $this->id)
             ->orderBy('installment_number')
             ->get();
+    }
+
+    /**
+     * Retorna a outra perna da transferência (se for uma transferência).
+     */
+    public function transferSibling()
+    {
+        if (! $this->transfer_group_id) {
+            return null;
+        }
+
+        return static::where('transfer_group_id', $this->transfer_group_id)
+            ->where('id', '!=', $this->id)
+            ->first();
     }
 }

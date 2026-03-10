@@ -26,8 +26,11 @@ class BudgetController extends Controller
             ->get()
             ->map(function ($budget) {
                 $budget->spent = $budget->spentAmount();
+                $budget->spentInstallments = $budget->spentInstallmentsAmount();
+                $budget->spentRegular = $budget->spent - $budget->spentInstallments;
                 $budget->percentage = $budget->usagePercentage();
                 $budget->remaining = $budget->remainingAmount();
+                $budget->budgetTransactions = $budget->getTransactions();
                 return $budget;
             });
 
@@ -54,6 +57,7 @@ class BudgetController extends Controller
             ->where('type', 'expense')
             ->whereNull('parent_id')
             ->active()
+            ->with(['children' => fn ($q) => $q->active()->orderBy('name')])
             ->orderBy('name')
             ->get();
 
@@ -91,6 +95,7 @@ class BudgetController extends Controller
             ->where('type', 'expense')
             ->whereNull('parent_id')
             ->active()
+            ->with(['children' => fn ($q) => $q->active()->orderBy('name')])
             ->orderBy('name')
             ->get();
 

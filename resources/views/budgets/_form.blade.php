@@ -23,6 +23,11 @@
                     <option value="{{ $cat->id }}" {{ old('category_id', $budget?->category_id) == $cat->id ? 'selected' : '' }}>
                         {{ $cat->name }}
                     </option>
+                    @foreach($cat->children as $sub)
+                        <option value="{{ $sub->id }}" {{ old('category_id', $budget?->category_id) == $sub->id ? 'selected' : '' }}>
+                            &nbsp;&nbsp;&nbsp;↳ {{ $sub->name }}
+                        </option>
+                    @endforeach
                 @endforeach
             </select>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Vincule a uma categoria para calcular automaticamente os gastos.</p>

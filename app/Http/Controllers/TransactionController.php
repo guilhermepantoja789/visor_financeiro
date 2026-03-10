@@ -13,21 +13,41 @@ use Illuminate\View\View;
 
 class TransactionController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
+        // 1. Check if user is asking to clear filters
+        if ($request->has('clear')) {
+            $request->session()->forget('transaction_filters');
+            return redirect()->route('transactions.index');
+        }
+
+        // 2. Load or update filters from session
+        $filters = $request->session()->get('transaction_filters', []);
+        
+        // If there are ANY query parameters (except page), we update the session
+        if (count($request->except('page')) > 0) {
+            $filters = array_merge($filters, $request->except('page'));
+            $request->session()->put('transaction_filters', $filters);
+        }
+
+        // Create a new request object based on the merged filters for easier handling
+        $filterRequest = new Request($filters);
+
         $transactions = $request->user()
             ->transactions()
             ->with(['account', 'category', 'creditCardInvoice.creditCard'])
-            ->when($request->type, fn ($q, $type) => $q->where('type', $type))
-            ->when($request->category_id, fn ($q, $id) => $q->where('category_id', $id))
-            ->when($request->account_id, fn ($q, $id) => $q->where('account_id', $id))
-            ->when($request->date_from, fn ($q, $date) => $q->where('date', '>=', $date))
-            ->when($request->date_to, fn ($q, $date) => $q->where('date', '<=', $date))
-            ->when($request->search, fn ($q, $s) => $q->where('description', 'like', "%{$s}%"))
+            ->when($filterRequest->type, fn ($q, $type) => $q->where('type', $type))
+            ->when($filterRequest->category_id, fn ($q, $id) => $q->where('category_id', $id))
+            ->when($filterRequest->account_id, fn ($q, $id) => $q->where('account_id', $id))
+            ->when($filterRequest->date_from, fn ($q, $date) => $q->where('date', '>=', $date))
+            ->when($filterRequest->date_to, fn ($q, $date) => $q->where('date', '<=', $date))
+            ->when($filterRequest->tag, fn ($q, $tag) => $q->whereJsonContains('tags', $tag))
+            ->when($filterRequest->search, fn ($q, $s) => $q->where('description', 'like', "%{$s}%"))
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->paginate(25)
-            ->withQueryString();
+            // Append current filters to pagination links, so navigating pages doesn't lose them
+            ->appends($filters);
 
         $accounts = $request->user()->accounts()->active()->orderBy('name')->get();
         $categories = $request->user()->categories()->active()->orderBy('name')->get();
@@ -37,6 +57,7 @@ class TransactionController extends Controller
             'types' => TransactionType::cases(),
             'accounts' => $accounts,
             'categories' => $categories,
+            'filters' => $filters, // Pass to view to repopulate forms
         ]);
     }
 
@@ -61,6 +82,25 @@ class TransactionController extends Controller
             'description' => ['required', 'string', 'max:255'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'date' => ['required', 'date'],
+            'account_id' => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($request->input('type') === TransactionType::TRANSFER->value && !$value) {
+                        $fail('A conta de origem é obrigatória para transferências.');
+                    }
+                },
+            ],
+            'destination_account_id' => [
+                'nullable',
+                'exists:accounts,id',
+                'different:account_id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($request->input('type') === TransactionType::TRANSFER->value && !$value) {
+                        $fail('A conta de destino é obrigatória para transferências.');
+                    }
+                },
+            ],
             'credit_card_id' => ['nullable', 'exists:credit_cards,id'],
             'category_id' => [
                 'nullable',
@@ -84,6 +124,27 @@ class TransactionController extends Controller
         $validated['tags'] = $validated['tags']
             ? array_map('trim', explode(',', $validated['tags']))
             : null;
+
+        if ($validated['type'] === TransactionType::TRANSFER->value) {
+            $groupId = Str::uuid()->toString();
+
+            // Despesa (Origem)
+            $expenseLeg = $validated;
+            $expenseLeg['type'] = TransactionType::EXPENSE->value;
+            $expenseLeg['transfer_group_id'] = $groupId;
+            unset($expenseLeg['destination_account_id'], $expenseLeg['credit_card_id'], $expenseLeg['installment_total']);
+            $request->user()->transactions()->create($expenseLeg);
+
+            // Receita (Destino)
+            $incomeLeg = $validated;
+            $incomeLeg['type'] = TransactionType::INCOME->value;
+            $incomeLeg['account_id'] = $validated['destination_account_id'];
+            $incomeLeg['transfer_group_id'] = $groupId;
+            unset($incomeLeg['destination_account_id'], $incomeLeg['credit_card_id'], $incomeLeg['installment_total']);
+            $request->user()->transactions()->create($incomeLeg);
+
+            return Redirect::route('transactions.index')->with('success', 'Transferência registrada com sucesso!');
+        }
 
         // Handle credit card → create/find invoice
         if ($request->filled('credit_card_id')) {
@@ -129,11 +190,40 @@ class TransactionController extends Controller
         $this->authorize('update', $transaction);
 
         $validated = $request->validate([
-            'type' => ['required', 'string'],
+            'type' => [
+                'required',
+                'string',
+                function ($attribute, $value, $fail) use ($transaction) {
+                    if ($transaction->isTransfer() && $value !== TransactionType::TRANSFER->value) {
+                        $fail('Não é possível alterar o tipo de uma transferência. Exclua e recrie.');
+                    }
+                    if (!$transaction->isTransfer() && $value === TransactionType::TRANSFER->value) {
+                        $fail('Não é possível transformar em transferência. Crie uma nova.');
+                    }
+                }
+            ],
             'description' => ['required', 'string', 'max:255'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'date' => ['required', 'date'],
-            'account_id' => ['nullable', 'exists:accounts,id'],
+            'account_id' => [
+                'nullable',
+                'exists:accounts,id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($request->input('type') === TransactionType::TRANSFER->value && !$value) {
+                        $fail('A conta de origem é obrigatória para transferências.');
+                    }
+                },
+            ],
+            'destination_account_id' => [
+                'nullable',
+                'exists:accounts,id',
+                'different:account_id',
+                function ($attribute, $value, $fail) use ($request) {
+                    if ($request->input('type') === TransactionType::TRANSFER->value && !$value) {
+                        $fail('A conta de destino é obrigatória para transferências.');
+                    }
+                },
+            ],
             'credit_card_id' => ['nullable', 'exists:credit_cards,id'],
             'category_id' => [
                 'nullable',
@@ -157,6 +247,36 @@ class TransactionController extends Controller
         $validated['tags'] = $validated['tags']
             ? array_map('trim', explode(',', $validated['tags']))
             : null;
+
+        if ($transaction->isTransfer()) {
+            $isExpenseLeg = $transaction->type === TransactionType::EXPENSE;
+            $expenseLeg = $isExpenseLeg ? $transaction : $transaction->transferSibling();
+            $incomeLeg = $isExpenseLeg ? $transaction->transferSibling() : $transaction;
+
+            if ($expenseLeg) {
+                $expenseLeg->update([
+                    'description' => $validated['description'],
+                    'amount' => $validated['amount'],
+                    'date' => $validated['date'],
+                    'account_id' => $validated['account_id'],
+                    'notes' => $validated['notes'],
+                    'tags' => $validated['tags'],
+                ]);
+            }
+
+            if ($incomeLeg) {
+                $incomeLeg->update([
+                    'description' => $validated['description'],
+                    'amount' => $validated['amount'],
+                    'date' => $validated['date'],
+                    'account_id' => $validated['destination_account_id'],
+                    'notes' => $validated['notes'],
+                    'tags' => $validated['tags'],
+                ]);
+            }
+
+            return Redirect::route('transactions.index')->with('success', 'Transferência atualizada com sucesso!');
+        }
 
         if ($request->filled('credit_card_id')) {
             // User explicitly requested to move to a credit card
@@ -186,6 +306,14 @@ class TransactionController extends Controller
     {
         $this->authorize('delete', $transaction);
 
+        if ($transaction->isTransfer()) {
+            $request->user()->transactions()
+                ->where('transfer_group_id', $transaction->transfer_group_id)
+                ->delete();
+
+            return Redirect::route('transactions.index')->with('success', 'Transferência excluída com sucesso!');
+        }
+
         // If group delete requested and transaction is an installment
         if ($request->boolean('delete_group') && $transaction->installment_group_id) {
             $deleted = $request->user()->transactions()
@@ -199,6 +327,37 @@ class TransactionController extends Controller
         $transaction->delete();
 
         return Redirect::route('transactions.index')->with('success', 'Transação excluída com sucesso!');
+    }
+
+    // ── Bulk Actions ──────────────────────────────────────────
+
+    public function bulkDestroy(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'transaction_ids' => ['required', 'array'],
+            'transaction_ids.*' => ['exists:transactions,id'],
+        ]);
+
+        $deleted = $request->user()->transactions()
+            ->whereIn('id', $validated['transaction_ids'])
+            ->delete();
+
+        return redirect()->route('transactions.index')->with('success', "{$deleted} transações excluídas com sucesso!");
+    }
+
+    public function bulkCategorize(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'transaction_ids' => ['required', 'array'],
+            'transaction_ids.*' => ['exists:transactions,id'],
+            'category_id' => ['required', 'exists:categories,id'],
+        ]);
+
+        $updated = $request->user()->transactions()
+            ->whereIn('id', $validated['transaction_ids'])
+            ->update(['category_id' => $validated['category_id']]);
+
+        return redirect()->route('transactions.index')->with('success', "Categoria atualizada em {$updated} transações!");
     }
 
     // ── Installment Group Actions ─────────────────────────────

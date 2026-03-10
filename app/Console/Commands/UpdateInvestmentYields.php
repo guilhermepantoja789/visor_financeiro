@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Investment;
+use App\Models\InvestmentMovement;
 use App\Services\CdiService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
@@ -10,7 +11,7 @@ use Illuminate\Console\Command;
 class UpdateInvestmentYields extends Command
 {
     protected $signature = 'investments:update-yields';
-    protected $description = 'Calcula e aplica rendimentos diários nos investimentos de renda fixa';
+    protected $description = 'Calcula e aplica rendimentos nos investimentos de renda fixa, gerando movimentos mensais';
 
     public function handle(CdiService $cdiService): int
     {
@@ -49,31 +50,77 @@ class UpdateInvestmentYields extends Command
                 ? (float) $investment->current_amount
                 : (float) $investment->invested_amount;
 
-            // Use historical rates for precise calculation
-            $newAmount = $cdiService->calculateCompoundYield(
-                $baseAmount,
-                (float) $investment->yield_rate,
-                $investment->yield_index,
-                $from,
-                $to,
-                $investment->annual_yield_rate ? (float) $investment->annual_yield_rate : null,
-            );
+            // Break the period into monthly chunks to create per-month rendimento movements
+            $runningAmount = $baseAmount;
+            $investmentYield = 0;
 
-            $yield = $newAmount - $baseAmount;
+            $current = $from->copy();
 
-            if ($yield > 0) {
+            while ($current->lt($to)) {
+                // Determine the end of this chunk: either end of month or $to
+                $chunkEnd = $current->copy()->endOfMonth()->startOfDay()->addDay(); // first day of next month
+                if ($chunkEnd->gt($to)) {
+                    $chunkEnd = $to->copy();
+                }
+
+                // Skip if same day
+                if ($current->eq($chunkEnd)) {
+                    break;
+                }
+
+                // Calculate yield for this specific period
+                $newAmount = $cdiService->calculateCompoundYield(
+                    $runningAmount,
+                    (float) $investment->yield_rate,
+                    $investment->yield_index,
+                    $current,
+                    $chunkEnd,
+                    $investment->annual_yield_rate ? (float) $investment->annual_yield_rate : null,
+                );
+
+                $chunkYield = $newAmount - $runningAmount;
+
+                if ($chunkYield > 0.005) {
+                    // Use the last day of the month for the movement date
+                    $movementDate = $chunkEnd->copy()->subDay();
+                    if ($movementDate->lt($current)) {
+                        $movementDate = $current->copy();
+                    }
+
+                    // Create/update rendimento movement for this month
+                    InvestmentMovement::updateOrCreate(
+                        [
+                            'investment_id' => $investment->id,
+                            'type' => 'rendimento',
+                            'date' => $movementDate->toDateString(),
+                        ],
+                        [
+                            'amount' => round($chunkYield, 2),
+                            'notes' => "Rendimento ({$current->format('d/m/Y')} → {$chunkEnd->format('d/m/Y')})",
+                        ],
+                    );
+
+                    $investmentYield += $chunkYield;
+                    $this->line("  {$investment->name}: {$current->format('M/y')} +R$ " . number_format($chunkYield, 2, ',', '.'));
+                }
+
+                $runningAmount = $newAmount;
+                $current = $chunkEnd->copy();
+            }
+
+            if ($investmentYield > 0) {
                 $investment->update([
-                    'current_amount' => $newAmount,
+                    'current_amount' => round($runningAmount, 2),
                     'last_yield_at' => now(),
                 ]);
 
-                $totalYield += $yield;
+                $totalYield += $investmentYield;
 
                 $dayCount = $from->diffInDays($to);
-                $this->line("  {$investment->name}: R$ " . number_format($baseAmount, 2, ',', '.') .
-                    " → R$ " . number_format($newAmount, 2, ',', '.') .
-                    " (+R$ " . number_format($yield, 2, ',', '.') .
-                    ") [{$dayCount} dias, taxas históricas]");
+                $this->line("  {$investment->name}: TOTAL R$ " . number_format($baseAmount, 2, ',', '.') .
+                    " → R$ " . number_format($runningAmount, 2, ',', '.') .
+                    " (+R$ " . number_format($investmentYield, 2, ',', '.') .
+                    ") [{$dayCount} dias]");
             }
         }
 

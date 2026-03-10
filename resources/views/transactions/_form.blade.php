@@ -1,10 +1,13 @@
 @php
     $isEdit = !is_null($transaction);
+    $isTransfer = $transaction?->isTransfer() ?? false;
+    $originAccountId = $isTransfer ? ($transaction->type->value === 'expense' ? $transaction->account_id : $transaction->transferSibling()?->account_id) : $transaction?->account_id;
+    $destinationAccountId = $isTransfer ? ($transaction->type->value === 'income' ? $transaction->account_id : $transaction->transferSibling()?->account_id) : null;
 @endphp
 
 <form method="POST" action="{{ $isEdit ? route('transactions.update', $transaction) : route('transactions.store') }}" x-data="{
     paymentMethod: '{{ old('credit_card_id', $transaction?->creditCardInvoice ? 'credit_card' : 'account') }}' === 'credit_card' ? 'credit_card' : 'account',
-    transactionType: '{{ old('type', $transaction?->type?->value ?? 'expense') }}'
+    transactionType: '{{ old('type', $isTransfer ? 'transfer' : ($transaction?->type?->value ?? 'expense')) }}'
 }">
     @csrf
     @if($isEdit) @method('PUT') @endif
@@ -53,7 +56,7 @@
         </div>
 
         <!-- Categoria -->
-        <div>
+        <div x-show="transactionType !== 'transfer'">
             <x-input-label for="category_id" value="Categoria" class="dark:text-gray-300" />
             <select id="category_id" name="category_id"
                     class="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm">
@@ -70,7 +73,7 @@
         </div>
 
         <!-- Meio de pagamento -->
-        <div>
+        <div x-show="transactionType !== 'transfer'">
             <x-input-label value="Meio de Pagamento" class="dark:text-gray-300" />
             <div class="mt-2 flex gap-4">
                 <label class="inline-flex items-center">
@@ -87,18 +90,33 @@
         </div>
 
         <!-- Conta -->
-        <div x-show="paymentMethod === 'account'" x-transition>
-            <x-input-label for="account_id" value="Conta" class="dark:text-gray-300" />
+        <div x-show="paymentMethod === 'account' || transactionType === 'transfer'" x-transition>
+            <x-input-label for="account_id" x-text="transactionType === 'transfer' ? 'Conta de Origem' : 'Conta'" class="dark:text-gray-300" />
             <select id="account_id" name="account_id"
                     class="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm">
                 <option value="">— Selecione —</option>
                 @foreach($accounts as $account)
-                    <option value="{{ $account->id }}" {{ old('account_id', $transaction?->account_id) == $account->id ? 'selected' : '' }}>
+                    <option value="{{ $account->id }}" {{ old('account_id', $originAccountId) == $account->id ? 'selected' : '' }}>
                         {{ $account->name }}
                     </option>
                 @endforeach
             </select>
             <x-input-error :messages="$errors->get('account_id')" class="mt-2" />
+        </div>
+
+        <!-- Conta de Destino -->
+        <div x-show="transactionType === 'transfer'" x-transition>
+            <x-input-label for="destination_account_id" value="Conta de Destino" class="dark:text-gray-300" />
+            <select id="destination_account_id" name="destination_account_id"
+                    class="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm">
+                <option value="">— Selecione o destino —</option>
+                @foreach($accounts as $account)
+                    <option value="{{ $account->id }}" {{ old('destination_account_id', $destinationAccountId) == $account->id ? 'selected' : '' }}>
+                        {{ $account->name }}
+                    </option>
+                @endforeach
+            </select>
+            <x-input-error :messages="$errors->get('destination_account_id')" class="mt-2" />
         </div>
 
         <!-- Cartão de Crédito -->
@@ -118,7 +136,7 @@
 
         <!-- Parcelas (somente criação) -->
         @if(!$isEdit)
-            <div x-show="paymentMethod === 'credit_card'" x-transition>
+            <div x-show="paymentMethod === 'credit_card' && transactionType !== 'transfer'" x-transition>
                 <x-input-label for="installment_total" value="Parcelas (opcional)" class="dark:text-gray-300" />
                 <x-text-input id="installment_total" name="installment_total" type="number" min="2" max="48"
                               class="mt-1 block w-full dark:bg-gray-900 dark:border-gray-700 dark:text-gray-100" placeholder="Ex: 3 (deixe vazio para à vista)" />
@@ -137,11 +155,42 @@
         </div>
 
         <!-- Tags -->
-        <div>
-            <x-input-label for="tags" value="Tags (opcional)" class="dark:text-gray-300" />
-            <x-text-input id="tags" name="tags" type="text" class="mt-1 block w-full dark:bg-gray-900 dark:border-gray-700 dark:text-gray-100"
-                          :value="old('tags', $transaction?->tags ? implode(', ', $transaction->tags) : '')"
-                          placeholder="Ex: casa, essencial, lazer (separadas por vírgula)" />
+        <div x-data="{
+            newTag: '',
+            tags: {{ json_encode(old('tags') ? (is_string(old('tags')) ? array_map('trim', explode(',', old('tags'))) : old('tags')) : ($transaction?->tags ?? [])) }},
+            addTag() {
+                const t = this.newTag.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+                if (t && !this.tags.includes(t)) {
+                    this.tags.push(t);
+                }
+                this.newTag = '';
+            },
+            removeTag(index) {
+                this.tags.splice(index, 1);
+            }
+        }" @click.away="addTag">
+            <x-input-label for="tags_input" value="Tags (opcional)" class="dark:text-gray-300" />
+            <div class="mt-1 flex flex-wrap gap-2 p-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-md shadow-sm focus-within:ring-1 focus-within:ring-indigo-500 focus-within:border-indigo-500 cursor-text"
+                 @click="$refs.tagInput.focus()">
+                <template x-for="(tag, index) in tags" :key="index">
+                    <span class="inline-flex items-center px-2 py-1 rounded bg-indigo-100 dark:bg-indigo-900 text-indigo-800 dark:text-indigo-200 text-xs font-medium">
+                        <span x-text="'#' + tag"></span>
+                        <button type="button" @click.stop="removeTag(index)" class="ml-1.5 text-indigo-500 hover:text-indigo-700 dark:hover:text-indigo-300 focus:outline-none font-bold">
+                            &times;
+                        </button>
+                    </span>
+                </template>
+                <input id="tags_input" x-ref="tagInput" type="text" x-model="newTag" 
+                       @keydown.enter.prevent="addTag" 
+                       @keydown.comma.prevent="addTag" 
+                       @keydown.space.prevent="addTag" 
+                       @keydown.backspace="if(newTag === '' && tags.length > 0) removeTag(tags.length - 1)"
+                       class="flex-1 outline-none min-w-[150px] bg-transparent text-sm border-none p-0 focus:ring-0 dark:text-gray-100"
+                       placeholder="Adicionar tag..." />
+            </div>
+            
+            <input type="hidden" name="tags" :value="tags.join(',')" />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Separe as tags com espaço ou vírgula.</p>
             <x-input-error :messages="$errors->get('tags')" class="mt-2" />
         </div>
 

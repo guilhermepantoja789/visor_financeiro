@@ -5,9 +5,11 @@ use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CreditCardController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\GoalController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\InvestmentMovementController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RecurringTransactionController;
 use App\Http\Controllers\TransactionController;
 use Illuminate\Support\Facades\Route;
 
@@ -30,6 +32,9 @@ Route::middleware('auth')->group(function () {
     Route::post('credit-cards/invoices/{invoice}/pay', [CreditCardController::class, 'payInvoice'])->name('credit-cards.invoices.pay');
     Route::patch('credit-cards/invoices/{invoice}/dates', [CreditCardController::class, 'updateInvoiceDates'])->name('credit-cards.invoices.dates');
     Route::resource('transactions', TransactionController::class)->except(['show']);
+    Route::post('transactions/bulk-delete', [TransactionController::class, 'bulkDestroy'])->name('transactions.bulk-delete');
+    Route::post('transactions/bulk-categorize', [TransactionController::class, 'bulkCategorize'])->name('transactions.bulk-categorize');
+    Route::resource('recurring-transactions', RecurringTransactionController::class)->parameters(['recurring-transactions' => 'recurring_transaction']);
 
     // Installment group actions
     Route::get('transactions/installments/{groupId}', [TransactionController::class, 'showGroup'])
@@ -41,6 +46,9 @@ Route::middleware('auth')->group(function () {
     Route::post('investments/update-yields', [InvestmentController::class, 'updateYields'])
         ->name('investments.update-yields');
     Route::resource('investments', InvestmentController::class);
+    Route::resource('goals', GoalController::class);
+    Route::post('goals/{goal}/deposit', [GoalController::class, 'deposit'])->name('goals.deposit');
+    Route::post('goals/{goal}/withdraw', [GoalController::class, 'withdraw'])->name('goals.withdraw');
     Route::resource('budgets', BudgetController::class)->except(['show']);
     Route::post('budgets/copy', [BudgetController::class, 'copy'])->name('budgets.copy');
 
@@ -49,6 +57,10 @@ Route::middleware('auth')->group(function () {
         ->name('investments.movements.store');
     Route::delete('investments/{investment}/movements/{movement}', [InvestmentMovementController::class, 'destroy'])
         ->name('investments.movements.destroy');
+    Route::post('investments/{investment}/import-snapshot', [InvestmentController::class, 'importSnapshot'])
+        ->name('investments.import-snapshot');
+    Route::post('investments/import-bulk-snapshot', [InvestmentController::class, 'importBulkSnapshot'])
+        ->name('investments.import-bulk-snapshot');
 });
 
 require __DIR__.'/auth.php';

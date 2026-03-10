@@ -127,7 +127,64 @@
                                     Restam R$ {{ number_format(max($budget->remaining, 0), 2, ',', '.') }}
                                 </span>
                             </div>
+                            @if($budget->spentInstallments > 0)
+                                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-100 dark:border-gray-700 pt-2">
+                                    <span>🛒 Gastos avulsos: <strong class="text-gray-700 dark:text-gray-300">R$ {{ number_format($budget->spentRegular, 2, ',', '.') }}</strong></span>
+                                    <span>📦 Parcelas: <strong class="text-gray-700 dark:text-gray-300">R$ {{ number_format($budget->spentInstallments, 2, ',', '.') }}</strong></span>
+                                </div>
+                            @endif
+
+                            @if($budget->budgetTransactions->count() > 0)
+                                <div class="mt-3 pt-2 border-t border-gray-100 dark:border-gray-700">
+                                    <button type="button" x-data="" x-on:click.prevent="$dispatch('open-modal', 'budget-details-{{ $budget->id }}')"
+                                            class="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-900 dark:hover:text-indigo-300 font-medium">
+                                        📋 Ver detalhes ({{ $budget->budgetTransactions->count() }} lançamentos)
+                                    </button>
+                                </div>
+                            @endif
                         </div>
+
+                        {{-- Modal de Detalhes --}}
+                        <x-modal name="budget-details-{{ $budget->id }}" maxWidth="2xl">
+                            <div class="p-6">
+                                <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">{{ $budget->name }}</h2>
+                                <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                                    Gastos de {{ $months[$month] }}/{{ $year }}
+                                    — Total: <strong>R$ {{ number_format($budget->spent, 2, ',', '.') }}</strong>
+                                    de <strong>R$ {{ number_format($budget->amount, 2, ',', '.') }}</strong>
+                                </p>
+
+                                <div class="max-h-80 overflow-y-auto">
+                                    <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+                                        <thead class="bg-gray-50 dark:bg-gray-700/50 sticky top-0">
+                                            <tr>
+                                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Data</th>
+                                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Descrição</th>
+                                                <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Valor</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                            @foreach($budget->budgetTransactions as $tx)
+                                                <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
+                                                    <td class="px-3 py-2 whitespace-nowrap text-gray-500 dark:text-gray-400">{{ $tx->date->format('d/m') }}</td>
+                                                    <td class="px-3 py-2 text-gray-900 dark:text-gray-100">
+                                                        {{ $tx->description }}
+                                                        @if($tx->installment_group_id)
+                                                            <span class="text-xs text-amber-600 dark:text-amber-400 ml-1">📦 parcela</span>
+                                                        @endif
+                                                    </td>
+                                                    <td class="px-3 py-2 text-right font-mono text-red-600 dark:text-red-400 whitespace-nowrap">R$ {{ number_format($tx->amount, 2, ',', '.') }}</td>
+                                                </tr>
+                                            @endforeach
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div class="mt-4 flex justify-end">
+                                    <x-secondary-button x-on:click="$dispatch('close')">Fechar</x-secondary-button>
+                                </div>
+                            </div>
+                        </x-modal>
                     @endforeach
                 </div>
 
