@@ -244,7 +244,7 @@ class TransactionController extends Controller
         ]);
 
         $validated['is_recurring'] = $request->boolean('is_recurring');
-        $validated['tags'] = $validated['tags']
+        $validated['tags'] = ($validated['tags'] ?? null)
             ? array_map('trim', explode(',', $validated['tags']))
             : null;
 
@@ -278,20 +278,17 @@ class TransactionController extends Controller
             return Redirect::route('transactions.index')->with('success', 'Transferência atualizada com sucesso!');
         }
 
-        if ($request->filled('credit_card_id')) {
-            // User explicitly requested to move to a credit card
-            $creditCard = $request->user()->creditCards()->findOrFail($validated['credit_card_id']);
-            $invoice = $this->resolveInvoice($creditCard, $validated['date']);
-            $validated['credit_card_invoice_id'] = $invoice->id;
-            $validated['account_id'] = null;
-        } elseif ($transaction->credit_card_invoice_id) {
-            // Transaction is ALREADY on a credit card, but date might have changed
-            // We must re-resolve the invoice for the new date
-            $creditCard = $transaction->creditCardInvoice->creditCard;
-            $invoice = $this->resolveInvoice($creditCard, $validated['date']);
-            $validated['credit_card_invoice_id'] = $invoice->id;
+        if ($request->input('payment_method') === 'credit_card') {
+            // User explicitly requested or maintained credit card
+            $creditCardId = $request->input('credit_card_id');
+            if ($creditCardId) {
+                $creditCard = $request->user()->creditCards()->findOrFail($creditCardId);
+                $invoice = $this->resolveInvoice($creditCard, $validated['date']);
+                $validated['credit_card_invoice_id'] = $invoice->id;
+                $validated['account_id'] = null;
+            }
         } else {
-            // Explicitly not a credit card transaction
+            // payment_method === 'account' or something else (normal account)
             $validated['credit_card_invoice_id'] = null;
         }
 
